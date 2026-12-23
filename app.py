@@ -4,7 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import io
 
-st.title("実験データ分析アシスタント (v3.1)")
+st.title("実験データ分析アシスタント (v3.2)")
 st.write("日本のExcel形式(Shift-JIS)やメモ書き入りのCSVにも対応した頑丈版です。")
 
 # 現場の「汚いCSV」を自動で修復して読み込む関数
@@ -43,8 +43,9 @@ def load_messy_csv(uploaded_file):
     except Exception as e:
         return None, f"CSVの読み込みに失敗しました: {e}"
 
+    # 【バグ修正】最新環境でも確実に「数値以外の列」を判定して変換する
     for col in df.columns:
-        if df[col].dtype == object:
+        if not pd.api.types.is_numeric_dtype(df[col]):
             converted = pd.to_numeric(df[col], errors="coerce")
             non_null_count = df[col].notna().sum()
             if non_null_count > 0 and converted.notna().sum() >= non_null_count * 0.5:
@@ -80,9 +81,8 @@ elif data_source == "サンプル②：ノイズ入り収縮曲線（屈曲点�
     shrinkage = true_shrinkage + np.random.normal(0, noise_level, size=len(temp))
     df = pd.DataFrame({"Temp_C": temp, "Shrinkage_pct": np.round(shrinkage, 3)})
 else:
-    # テスト用に意地悪なCSV（Shift-JIS・メモ書き・ERROR入り）をダウンロードできる機能
     with st.expander("手元にCSVがない場合：テスト用の「意地悪な汚いCSV」をダウンロード"):
-        st.write("日本の測定器によくある「日本語メモ2行＋Shift-JIS＋途中にERROR文字入り」のCSVです。保存してすぐ上のアップロード欄で試せます。")
+        st.write("日本の測定器によくある「日本語メモ2行＋Shift-JIS＋途中にERROR文字入り」のCSVです。")
         messy_text = """装置名: セラミックス熱収縮計 v1
 測定日: 2026-12-23
 Temp_C,Shrinkage_pct
@@ -118,7 +118,8 @@ if df is not None:
     with st.expander("読み込んだデータ表を見る", expanded=False):
         st.dataframe(df)
 
-    num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+    # 【バグ修正】数値列の取り出し方をより確実に変更
+    num_cols = df.select_dtypes(include="number").columns.tolist()
 
     if len(num_cols) >= 2:
         col1, col2 = st.columns(2)
