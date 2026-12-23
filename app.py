@@ -2,9 +2,10 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+import io
 
-st.title("実験データ分析アシスタント (v2)")
-st.write("CSVアップロード、外れ値自動判定、屈曲点の自動検出ができます。")
+st.title("実験データ分析アシスタント (v3)")
+st.write("CSVアップロード、外れ値自動判定、屈曲点の自動検出、結果の保存ができます。")
 
 # 1. データソースの選択
 data_source = st.radio(
@@ -72,11 +73,20 @@ if df is not None:
             else:
                 target_df = clean_df
 
-            mode = st.radio("分析モードを選択", ["相関・回帰直線（線形）", "屈曲点（変化点）自動検出"], horizontal=True)
+            default_mode_idx = 1 if "サンプル②" in data_source else 0
+            mode = st.radio(
+                "分析モードを選択",
+                ["相関・回帰直線（線形）", "屈曲点（変化点）自動検出"],
+                index=default_mode_idx,
+                key=f"mode_{data_source}",
+                horizontal=True
+            )
 
             if len(target_df) >= 2:
                 x = target_df.iloc[:, 0].values
                 y = target_df.iloc[:, 1].values
+                fig_to_save = None
+                summary_df = None
 
                 if mode == "相関・回帰直線（線形）":
                     r = np.corrcoef(x, y)[0, 1]
@@ -106,7 +116,19 @@ if df is not None:
                     ax.legend()
                     ax.grid(True)
                     st.pyplot(fig)
-                    plt.close(fig)
+                    fig_to_save = fig
+
+                    summary_df = pd.DataFrame([{
+                        "分析モード": "相関・回帰分析",
+                        "X軸": x_col,
+                        "Y軸": y_col,
+                        "データ数": len(target_df),
+                        "外れ値除外": "あり" if remove_outliers else "なし",
+                        "相関係数_r": round(r, 4),
+                        "決定係数_R2": round(r2, 4),
+                        "傾き_a": round(a, 4),
+                        "切片_b": round(b, 4)
+                    }])
 
                 else:
                     if len(target_df) < 12:
@@ -155,7 +177,44 @@ if df is not None:
                                 ax.legend()
                                 ax.grid(True)
                                 st.pyplot(fig)
-                                plt.close(fig)
+                                fig_to_save = fig
+
+                                summary_df = pd.DataFrame([{
+                                    "分析モード": "屈曲点自動検出",
+                                    "X軸": x_col,
+                                    "Y軸": y_col,
+                                    "データ数": len(target_df),
+                                    "屈曲点_X": round(knee_x, 3),
+                                    "屈曲点_Y": round(knee_y, 3),
+                                    "前半の傾き": round(a1, 5),
+                                    "後半の傾き": round(a2, 5)
+                                }])
+
+                # 3. ダウンロードボタンの表示
+                if fig_to_save is not None and summary_df is not None:
+                    st.subheader("分析結果の保存")
+                    dl_col1, dl_col2 = st.columns(2)
+
+                    buf = io.BytesIO()
+                    fig_to_save.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+                    plt.close(fig_to_save)
+
+                    with dl_col1:
+                        st.download_button(
+                            label="グラフ画像をダウンロード (PNG)",
+                            data=buf.getvalue(),
+                            file_name="analysis_graph.png",
+                            mime="image/png"
+                        )
+
+                    csv_data = summary_df.to_csv(index=False).encode("utf-8-sig")
+                    with dl_col2:
+                        st.download_button(
+                            label="計算結果をダウンロード (CSV)",
+                            data=csv_data,
+                            file_name="analysis_result.csv",
+                            mime="text/csv"
+                        )
             else:
                 st.warning("有効なデータが2点以上必要です。")
     else:
