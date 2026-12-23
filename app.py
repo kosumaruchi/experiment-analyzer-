@@ -4,8 +4,53 @@ import numpy as np
 import matplotlib.pyplot as plt
 import io
 
-st.title("実験データ分析アシスタント (v3)")
-st.write("CSVアップロード、外れ値自動判定、屈曲点の自動検出、結果の保存ができます。")
+st.title("実験データ分析アシスタント (v3.1)")
+st.write("日本のExcel形式(Shift-JIS)やメモ書き入りのCSVにも対応した頑丈版です。")
+
+# 現場の「汚いCSV」を自動で修復して読み込む関数
+def load_messy_csv(uploaded_file):
+    raw_bytes = uploaded_file.getvalue()
+    text = None
+    for enc in ["utf-8-sig", "utf-8", "cp932"]:
+        try:
+            text = raw_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        return None, "文字コードを判別できませんでした（UTF-8またはShift-JISに対応）。"
+
+    lines = text.splitlines()
+    header_idx = 0
+    for i in range(len(lines) - 1):
+        cols_curr = [c.strip() for c in lines[i].split(",")]
+        cols_next = [c.strip() for c in lines[i + 1].split(",")]
+        if len(cols_curr) >= 2 and len(cols_curr) == len(cols_next):
+            has_num = False
+            for val in cols_next:
+                try:
+                    float(val)
+                    has_num = True
+                    break
+                except ValueError:
+                    continue
+            if has_num:
+                header_idx = i
+                break
+
+    try:
+        df = pd.read_csv(io.StringIO(text), skiprows=header_idx)
+    except Exception as e:
+        return None, f"CSVの読み込みに失敗しました: {e}"
+
+    for col in df.columns:
+        if df[col].dtype == object:
+            converted = pd.to_numeric(df[col], errors="coerce")
+            non_null_count = df[col].notna().sum()
+            if non_null_count > 0 and converted.notna().sum() >= non_null_count * 0.5:
+                df[col] = converted
+
+    return df, None
 
 # 1. データソースの選択
 data_source = st.radio(
@@ -35,9 +80,38 @@ elif data_source == "サンプル②：ノイズ入り収縮曲線（屈曲点�
     shrinkage = true_shrinkage + np.random.normal(0, noise_level, size=len(temp))
     df = pd.DataFrame({"Temp_C": temp, "Shrinkage_pct": np.round(shrinkage, 3)})
 else:
+    # テスト用に意地悪なCSV（Shift-JIS・メモ書き・ERROR入り）をダウンロードできる機能
+    with st.expander("手元にCSVがない場合：テスト用の「意地悪な汚いCSV」をダウンロード"):
+        st.write("日本の測定器によくある「日本語メモ2行＋Shift-JIS＋途中にERROR文字入り」のCSVです。保存してすぐ上のアップロード欄で試せます。")
+        messy_text = """装置名: セラミックス熱収縮計 v1
+測定日: 2026-12-23
+Temp_C,Shrinkage_pct
+600,0.10
+700,0.22
+800,ERROR
+900,0.45
+1000,0.68
+1050,0.85
+1100,2.50
+1150,4.30
+1200,6.10
+1250,7.85
+1300,9.60
+1350,11.40
+1400,13.10
+"""
+        st.download_button(
+            label="意地悪テストCSVをダウンロード",
+            data=messy_text.encode("cp932"),
+            file_name="messy_test_sjis.csv",
+            mime="text/csv"
+        )
+
     uploaded_file = st.file_uploader("CSVファイルを選択してください", type=["csv"])
     if uploaded_file is not None:
-        df = pd.read_csv(uploaded_file)
+        df, err_msg = load_messy_csv(uploaded_file)
+        if err_msg:
+            st.error(err_msg)
 
 # 2. データが読み込まれた後の処理
 if df is not None:
@@ -58,7 +132,6 @@ if df is not None:
         else:
             clean_df = df[[x_col, y_col]].dropna().copy()
 
-            # 外れ値（IQR法）の判定
             q1 = clean_df.iloc[:, 1].quantile(0.25)
             q3 = clean_df.iloc[:, 1].quantile(0.75)
             iqr = q3 - q1
@@ -132,7 +205,7 @@ if df is not None:
 
                 else:
                     if len(target_df) < 12:
-                        st.warning("屈曲点を安定して検出するには、データが12点以上必要です（サンプル②でお試しください）。")
+                        st.warning("屈曲点を安定して検出するには、データが12点以上必要です。")
                     else:
                         sorted_df = target_df.sort_values(by=target_df.columns[0])
                         xs = sorted_df.iloc[:, 0].values
@@ -190,7 +263,6 @@ if df is not None:
                                     "後半の傾き": round(a2, 5)
                                 }])
 
-                # 3. ダウンロードボタンの表示
                 if fig_to_save is not None and summary_df is not None:
                     st.subheader("分析結果の保存")
                     dl_col1, dl_col2 = st.columns(2)
